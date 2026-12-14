@@ -9,7 +9,7 @@ Fixes included:
 4. Patch 4: Account switch / add account hang caused by Clearcut service deadlock against NSUserDefaults notification.
 
 Supports exact offset patching for tested versions (1.147.5.1526, 1.147.6.1557, 1.150.3.1601)
-with unique-pattern fallback for minor future updates. For 1.153.4.1690,
+with unique-pattern fallback for minor future updates. For 1.153.4.1690 and 1.156.8.1774,
 only the exact icon rendering patch is available.
 """
 
@@ -69,6 +69,7 @@ OFFSETS_BY_VERSION = {
 # P2 only: verify the install() prologue and the macOS 26.2 version check.
 ICON_ONLY_OFFSETS = {
     "1.153.4.1690": (0x0387C5F0, "fd7bbfa9fd0300914003805241008052020080d29d9f2095"),
+    "1.156.8.1774": (0x047A0140, "fd7bbfa9fd0300914003805241008052020080d26872e494"),
 }
 
 
