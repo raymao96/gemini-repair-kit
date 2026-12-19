@@ -11,13 +11,19 @@ Fixes included:
    (font scale, icon size, height = 36pt, top padding = 6pt).
 4. Patch 4 (P4): Account switch / add-account hang caused by a 3-way lock inversion
    in ClearcutServiceImpl.shouldSendCrashesAndUsageData.
+5. Patch 5 (P5a-P5c): Disable connected-folder APFS backups, remove the 100,000-file
+   backup limit & "continue without backup" prompt, disable XPC on-demand backup params,
+   and hide the "Files in your connected folders are backed up" chat-footer banner.
 
 Supports exact offsets for tested builds (1.147.5.1526, 1.147.6.1557, 1.150.3.1601,
-1.153.4.1690, 1.156.8.1774) AND version-independent masked ARM64 signature matching for future updates.
+1.153.4.1690, 1.156.8.1774, 1.159.4.1815) AND version-independent masked ARM64
+signature matching for future updates.
 
-On Gemini.app >= 1.153, deadlock fixes + icon restoration (P1 + P2 + P4) are applied by default
-so code-block copy buttons stay visible on macOS < 26.2; pass --all to also include P3a-P3d,
-or --deadlocks-only for P1 + P4 only.
+On Gemini.app >= 1.153, deadlock fixes (P1, and P4 on < 1.159 where P4 was not yet
+fixed upstream) + icon restoration (P2) are applied by default so code-block copy
+buttons stay visible on macOS < 26.2 while keeping native connected-folder backups
+intact; pass --disable-backups to also apply P5a-P5c, --all to include navbar pills
+(P3a-P3d) and P5a-P5c, or --deadlocks-only for deadlock fixes only.
 """
 
 import argparse
@@ -34,7 +40,7 @@ INFO_PLIST_PATH = APP_PATH / "Contents/Info.plist"
 BIN_PATH = APP_PATH / "Contents/MacOS/Gemini"
 ENTITLEMENTS_PATH = Path(__file__).parent / "gemini_entitlements.plist"
 
-# Patch metadata: (id, category, name, replacement_hex)
+# Patch metadata: (id, category, name, default_replacement_hex)
 PATCH_SPECS = [
     ("P1", "deadlock", "Patch 1 (SpellCheckerWarmUpTask Deadlock)", "07000014"),
     ("P2", "icon", "Patch 2 (CALayerFlippedContentsWorkaround Image Wiping)", "c0035fd6"),
@@ -43,6 +49,9 @@ PATCH_SPECS = [
     ("P3c", "navbar", "Patch 3c (Toolbar Pill Height = 36.0)", "4808e8d20001679ec0035fd6"),
     ("P3d", "navbar", "Patch 3d (Toolbar Pill Top Padding = 6.0)", "0010631ec0035fd6"),
     ("P4", "deadlock", "Patch 4 (Account Switch 3-Way Deadlock in shouldSendCrashesAndUsageData)", "18000014"),
+    ("P5a", "backup", "Patch 5a (Skip Connected-Folder APFS Backup & 100k File Limit)", "1c000014"),
+    ("P5b", "backup", "Patch 5b (Disable XPC On-Demand Backup Params)", "14000014"),
+    ("P5c", "backup", "Patch 5c (Hide Chat Footer Connected-Folder Backup Banner)", "80008052c0035fd6"),
 ]
 
 # Known exact (offset, original_hex) tables keyed by CFBundleShortVersionString
@@ -82,6 +91,9 @@ OFFSETS_BY_VERSION = {
         "P3c": (0x06199108, "e8e702b2a89999f288fee7f2"),
         "P3d": (0x06199140, "e8e702b2a89999f2"),
         "P4": (0x02292AE4, "fe6f0e95"),
+        "P5a": (0x0220EA20, "880300b4"),
+        "P5b": (0x04ECB668, "81020054"),
+        "P5c": (0x01A55638, "fc6fbaa9fa6701a9"),
     },
     "1.156.8.1774": {
         "P1": (0x047D5368, "48c50790"),
@@ -91,6 +103,21 @@ OFFSETS_BY_VERSION = {
         "P3c": (0x07B001F0, "e8e702b2a89999f288fee7f2"),
         "P3d": (0x07B00228, "e8e702b2a89999f2"),
         "P4": (0x027E3064, "6ad18195"),
+        "P5a": (0x02751BDC, "880300b4"),
+        "P5b": (0x05C547DC, "81020054"),
+        "P5c": (0x01162B08, "fc6fbaa9fa6701a9"),
+    },
+    "1.159.4.1815": {
+        "P1": (0x04B7BE38, "08f407b0"),
+        "P2": (0x04B3CE84, "fd7bbfa9"),
+        "P3a": (0x0810FBE0, "e8e702b2a89999f288fee7f20101679e"),
+        "P3b": (0x0810FBFC, "e8e702b2a89999f288fee7f20101679e"),
+        "P3c": (0x0810FC1C, "e8e702b2a89999f288fee7f2"),
+        "P3d": (0x0810FC54, "e8e702b2a89999f2"),
+        # P4 fixed upstream in 1.159.4.1815 (getter no longer writes NSUserDefaults lazily)
+        "P5a": (0x0297AFD8, "880300b4"),
+        "P5b": (0x0609A6E4, "e1020054"),
+        "P5c": (0x012A33F0, "fc6fbaa9fa6701a9"),
     },
 }
 
@@ -149,6 +176,17 @@ SIGNATURES = {
             (104, 0xA9454FF4, 0xFFFFFFFF),
         ],
     ),
+    "P5c": (
+        # ChatFooterView.backupBannerKind: mov w8, #1; bic w0, w8, w0 at +0xb4
+        "280080520001200a",
+        0xB4,
+        [
+            (0x18, 0x910143FD, 0xFFFFFFFF),   # add x29, sp, #0x50
+            (0x1C, 0xAA0103F3, 0xFFFFFFFF),   # mov x19, x1
+            (0x20, 0xAA0003F9, 0xFFFFFFFF),   # mov x25, x0
+            (0x154, 0x52800080, 0xFFFFFFFF),  # mov w0, #4 (nil BackupBannerKind?)
+        ],
+    ),
 }
 
 # Relative offsets inside the P3 block + expected original bytes
@@ -180,8 +218,62 @@ def get_app_version() -> str:
     return info.get("CFBundleShortVersionString", "unknown")
 
 
+def find_p5a_signature(data: bytes | bytearray) -> int | None:
+    """Locate ConnectedFolderServiceImpl APFS backup cbz-x8 branch across builds."""
+    anchor = bytes.fromhex("f40300aaf5031caabf8e04f8e00313aae20314aa23008052040080d2e50315aa")
+    matches = []
+    pos = 0
+    while True:
+        idx = data.find(anchor, pos)
+        if idx == -1:
+            break
+        for back in range(28, 52, 4):
+            cand = idx - back
+            if cand >= 8:
+                w_prev2 = struct.unpack_from("<I", data, cand - 8)[0]
+                w_cur = struct.unpack_from("<I", data, cand)[0]
+                if (w_prev2 & 0xFFFFFC1F) == 0xF9400808 and (
+                    (w_cur & 0xFF00001F) == 0xB4000008 or (w_cur & 0xFC000000) == 0x14000000
+                ):
+                    matches.append(cand)
+        pos = idx + 4
+    return matches[0] if len(matches) == 1 else None
+
+
+def find_p5b_signature(data: bytes | bytearray) -> int | None:
+    """Locate DesktopToolContext.makeBackupParams b.ne-return_nil branch across builds."""
+    anchor = bytes.fromhex("1f050071")       # cmp w8, #1
+    mov_w1_1 = bytes.fromhex("21008052")     # mov w1, #1
+    cmp_w0_1 = bytes.fromhex("1f040071")     # cmp w0, #1
+    str_tag = bytes.fromhex("200480d20000faf2")  # "backup_warning_suppressed_for_all" len=0x21
+    matches = []
+    pos = 0
+    total = len(data)
+    while True:
+        idx = data.find(anchor, pos)
+        if idx == -1:
+            break
+        if idx >= 8 and idx + 0x280 <= total:
+            w_prev = struct.unpack_from("<I", data, idx - 4)[0]
+            w_next = struct.unpack_from("<I", data, idx + 4)[0]
+            if (w_prev & 0xFFC003FF) == 0x39400288 and (
+                (w_next & 0xFF00001F) == 0x54000001 or (w_next & 0xFC000000) == 0x14000000
+            ):
+                tail = data[idx + 8 : idx + 56]
+                i1 = tail.find(mov_w1_1)
+                i2 = tail.find(cmp_w0_1)
+                if i1 != -1 and i2 != -1 and 0 < i2 - i1 <= 20 and str_tag in data[idx : idx + 0x280]:
+                    matches.append(idx + 4)
+        pos = idx + 4
+    return matches[0] if len(matches) == 1 else None
+
+
 def find_unique_signature(data: bytes | bytearray, sig_key: str) -> int | None:
     """Scan binary for a unique masked ARM64 signature match; return base offset or None."""
+    if sig_key == "P5a":
+        return find_p5a_signature(data)
+    if sig_key == "P5b":
+        return find_p5b_signature(data)
     anchor_hex, anchor_rel, checks = SIGNATURES[sig_key]
     anchor = bytes.fromhex(anchor_hex)
     matches = []
@@ -192,11 +284,46 @@ def find_unique_signature(data: bytes | bytearray, sig_key: str) -> int | None:
         if idx == -1:
             break
         base = idx - anchor_rel
-        if base >= 8 and base + 160 <= total:
+        if base >= 32 and base + 0x200 <= total:
             if all((struct.unpack_from("<I", data, base + rel)[0] & mask) == exp for rel, exp, mask in checks):
                 matches.append(base)
         pos = idx + 4
     return matches[0] if len(matches) == 1 else None
+
+
+def cond_branch_to_uncond(insn: int) -> bytes:
+    """Convert an ARM64 CBZ/B.cond (imm19) instruction into an unconditional B with the same target."""
+    imm19 = (insn >> 5) & 0x7FFFF
+    if imm19 & (1 << 18):
+        imm19 -= 1 << 19
+    return struct.pack("<I", 0x14000000 | (imm19 & 0x3FFFFFF))
+
+
+def compute_replacement(pid: str, current: bytes, default_rep: bytes) -> bytes:
+    """Return exact replacement bytes, dynamically preserving branch targets for P5a/P5b."""
+    if pid == "P5a" and len(current) == 4:
+        w = struct.unpack("<I", current)[0]
+        if (w & 0xFF00001F) == 0xB4000008:  # cbz x8, target
+            return cond_branch_to_uncond(w)
+    if pid == "P5b" and len(current) == 4:
+        w = struct.unpack("<I", current)[0]
+        if (w & 0xFF00001F) == 0x54000001:  # b.ne target
+            return cond_branch_to_uncond(w)
+    return default_rep
+
+
+def is_already_patched(pid: str, current: bytes, rep: bytes) -> bool:
+    """Check whether current bytes already contain the applied patch."""
+    if current == rep:
+        return True
+    if pid in ("P5a", "P5b") and len(current) == 4:
+        w = struct.unpack("<I", current)[0]
+        # Accept unconditional forward B (imm26 in reasonable 4..64 instruction range)
+        if (w & 0xFC000000) == 0x14000000:
+            imm26 = w & 0x3FFFFFF
+            if 4 <= imm26 <= 64:
+                return True
+    return False
 
 
 def is_valid_original(pid: str, current: bytes, exact_orig: bytes | None) -> bool:
@@ -213,34 +340,46 @@ def is_valid_original(pid: str, current: bytes, exact_orig: bytes | None) -> boo
     if pid == "P4" and len(current) == 4:
         w = struct.unpack("<I", current)[0]
         return (w & 0xFC000000) == 0x94000000  # bl ...
+    if pid == "P5a" and len(current) == 4:
+        w = struct.unpack("<I", current)[0]
+        return (w & 0xFF00001F) == 0xB4000008  # cbz x8, target
+    if pid == "P5b" and len(current) == 4:
+        w = struct.unpack("<I", current)[0]
+        return (w & 0xFF00001F) == 0x54000001  # b.ne target
+    if pid == "P5c" and len(current) == 8:
+        w0, w1 = struct.unpack("<II", current)
+        return (w0 & 0xFFC003FF) == 0xA98003FC and (w1 & 0xFFC003FF) == 0xA90003FA
     return False
 
 
-def resolve_patches(data: bytes | bytearray, version: str, categories: set[str]) -> list[dict]:
+def resolve_patches(
+    data: bytes | bytearray,
+    version: str,
+    categories: set[str],
+    include_p4: bool = True,
+) -> list[dict]:
     """Resolve offset, validation state, and replacement bytes for every selected patch."""
     known = OFFSETS_BY_VERSION.get(version, {})
     p3_base_cache: dict[str, int | None] = {}
     resolved = []
 
-    for pid, category, name, rep_hex in PATCH_SPECS:
+    for pid, category, name, default_rep_hex in PATCH_SPECS:
         if category not in categories:
             continue
-        rep = bytes.fromhex(rep_hex)
-        length = len(rep)
-        exact_off = None
+        if pid == "P4" and not include_p4:
+            continue
+        default_rep = bytes.fromhex(default_rep_hex)
+        length = len(default_rep)
         exact_orig = None
         source = "exact"
+        off = None
 
         if pid in known:
             exact_off, orig_hex = known[pid]
             exact_orig = bytes.fromhex(orig_hex)
             cur = bytes(data[exact_off : exact_off + length])
-            if cur == rep or cur == exact_orig:
+            if is_already_patched(pid, cur, default_rep) or cur == exact_orig:
                 off = exact_off
-            else:
-                off = None
-        else:
-            off = None
 
         if off is None:
             source = "signature"
@@ -251,6 +390,11 @@ def resolve_patches(data: bytes | bytearray, version: str, categories: set[str])
                 off = p3_base + P3_SUB_OFFSETS[pid][0] if p3_base is not None else None
             else:
                 off = find_unique_signature(data, pid)
+
+        rep = default_rep
+        if off is not None:
+            cur = bytes(data[off : off + length])
+            rep = compute_replacement(pid, cur, default_rep)
 
         resolved.append(
             {
@@ -293,9 +437,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Patch /Applications/Gemini.app on Apple Silicon macOS")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", "--include-ui", dest="include_ui", action="store_true",
-                      help="Apply all 7 patches (P1, P2, P3a-P3d, P4) regardless of version")
+                      help="Apply all patches (deadlocks + icon + navbar + backup removal)")
     mode.add_argument("--deadlocks-only", dest="deadlocks_only", action="store_true",
-                      help="Apply only deadlock fixes (P1 + P4), leaving UI untouched")
+                      help="Apply only deadlock fixes (P1, plus P4 on < 1.159), leaving UI and backups untouched")
+    backup_opt = parser.add_mutually_exclusive_group()
+    backup_opt.add_argument("--disable-backups", action="store_true",
+                            help="Also apply P5a-P5c to disable connected-folder APFS backups, 100k limit, and banner")
+    backup_opt.add_argument("--keep-backups", action="store_true",
+                            help="Keep connected-folder backups enabled (default; overrides P5a-P5c under --all)")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check", action="store_true",
                         help="Verify installed app patch state and code signature without modifying files")
@@ -308,24 +457,43 @@ def main() -> None:
         sys.exit(1)
 
     version = get_app_version()
+    ver_tuple = parse_version(version)
+    p4_fixed_upstream = ver_tuple >= (1, 159)
+
     if args.include_ui:
         categories = {"deadlock", "icon", "navbar"}
-        profile_label = "all 7 patches (deadlocks + icon + navbar)"
+        if not args.keep_backups and ver_tuple >= (1, 153):
+            categories.add("backup")
     elif args.deadlocks_only:
         categories = {"deadlock"}
-        profile_label = "deadlock fixes only (P1 + P4)"
-    elif parse_version(version) < (1, 153):
+        if args.disable_backups and ver_tuple >= (1, 153):
+            categories.add("backup")
+    elif ver_tuple < (1, 153):
         categories = {"deadlock", "icon", "navbar"}
-        profile_label = "all 7 patches (deadlocks + icon + navbar)"
     else:
-        # Keep P2 active on >= 1.153 so code-block copy/download icons render on macOS < 26.2.
+        # Keep P2 active on >= 1.153 so code-block copy/download icons render on macOS < 26.2,
+        # while keeping native connected-folder APFS backups enabled unless --disable-backups is passed.
         categories = {"deadlock", "icon"}
-        profile_label = "deadlocks + icon fix (P1 + P2 + P4)"
+        if args.disable_backups:
+            categories.add("backup")
 
-    print(f"[*] Detected Gemini.app version: {version} | mode: {profile_label}")
+    deadlock_label = "deadlock (P1; P4 fixed upstream)" if p4_fixed_upstream else "deadlocks (P1, P4)"
+    enabled_groups = [deadlock_label]
+    if "icon" in categories:
+        enabled_groups.append("icon fix (P2)")
+    if "navbar" in categories:
+        enabled_groups.append("navbar pills (P3a-P3d)")
+    if "backup" in categories:
+        enabled_groups.append("backup removal (P5a-P5c)")
+    print(f"[*] Detected Gemini.app version: {version} | mode: {' + '.join(enabled_groups)}")
 
     data = bytearray(BIN_PATH.read_bytes())
-    patches = resolve_patches(data, version, categories=categories)
+    patches = resolve_patches(
+        data,
+        version,
+        categories=categories,
+        include_p4=not p4_fixed_upstream,
+    )
 
     if args.check or args.dry_run:
         all_applied = True
@@ -337,10 +505,10 @@ def main() -> None:
                 all_applied = False
                 continue
             cur = bytes(data[off : off + len(rep)])
-            if cur == rep:
+            if is_already_patched(p["id"], cur, rep):
                 print(f"[=] {p['name']}: ACTIVE at {hex(off)} ({p['source']})")
             elif is_valid_original(p["id"], cur, p["exact_orig"]):
-                print(f"[-] {p['name']}: UNPATCHED at {hex(off)} ({p['source']}, current={cur.hex()})")
+                print(f"[-] {p['name']}: UNPATCHED at {hex(off)} ({p['source']}, current={cur.hex()} -> {rep.hex()})")
                 all_applied = False
             else:
                 print(f"[?] {p['name']}: UNEXPECTED BYTES at {hex(off)} ({cur.hex()})")
@@ -371,7 +539,7 @@ def main() -> None:
             continue
 
         cur = bytes(data[off : off + len(rep)])
-        if cur == rep:
+        if is_already_patched(p["id"], cur, rep):
             print(f"[=] {name}: already applied at {hex(off)} ({p['source']})")
             already_applied_count += 1
         elif is_valid_original(p["id"], cur, p["exact_orig"]):
